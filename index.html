@@ -196,7 +196,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "2026-11-25.3"; // bump on every release; the app compares it with the published page
+const APP_VERSION = "2026-12-06.1"; // bump on every release; the app compares it with the published page
 /* ---------- data ---------- */
 const KEY = "budget-app:v1";
 const SECTIONS = [
@@ -379,7 +379,9 @@ function debtFor(d, ym) {
   const hasBank = !!(d.bank && d.bank[ym]), planned = d.plan && d.plan[ym] != null && !isClosed(ym) ? d.plan[ym] : 0;
   // paid ahead in the provider's app but not booked by the bank yet: count it until the bank shows it
   const ahead = d.prepaid && d.prepaid.ym === ym ? Math.max(0, d.prepaid.amount - (hasBank ? d.payments[ym] || 0 : 0)) : 0;
-  if (hasBank || (d.plan && d.plan[ym] != null)) return round2((hasBank ? d.payments[ym] || 0 : 0) + planned + ahead);
+  // what the bank already took after the plan was read covers part of that month's plan: don't count it twice
+  const rest = Math.max(0, planned - ((d.after && d.after[ym]) || 0));
+  if (hasBank || (d.plan && d.plan[ym] != null)) return round2((hasBank ? d.payments[ym] || 0 : 0) + rest + ahead);
   if (d.payments[ym] != null) return Number(d.payments[ym]) || 0;
   // manual debt with a monthly instalment: count it in open months until it is paid off
   if (d.closed || isClosed(ym) || !d.monthly) return 0;
@@ -1327,7 +1329,7 @@ function applyBank() {
     const m = db.months[ym] || createMonth(ym, latestBefore(ym)); ensureSalary(m);
     m.expenses = m.expenses.filter((e) => e.src !== "bank");
     ["income", "fixed", "variable", "oneTime", "savings"].forEach((s) => m[s].forEach((x) => delete x.paid));
-    db.debts.forEach((d) => { if (d.bank && d.bank[ym]) { delete d.payments[ym]; delete d.bank[ym]; } });
+    db.debts.forEach((d) => { if (d.bank && d.bank[ym]) { delete d.payments[ym]; delete d.bank[ym]; } if (d.after) delete d.after[ym]; });
     (byYm[ym] || []).forEach(([t, to]) => {
       let kind = to.kind;
       if (kind === "transfer") { if (n26Months.has(t.date.slice(0, 7))) return; kind = "cat"; to = { kind: "cat", cat: N26CAT }; }
@@ -1340,6 +1342,8 @@ function applyBank() {
         let d = db.debts.find((x) => norm(x.name) === norm(to.name));
         if (!d) { d = { id: uid(), name: to.name, total: 0, monthly: 0, payments: {}, closed: false }; db.debts.push(d); }
         d.bank = d.bank || {}; if (!d.bank[ym]) { d.payments[ym] = 0; d.bank[ym] = 1; }
+        // paid after the plan was read: it pays something that plan still listed as due
+        if (d.plan && t.date > (d.planDate || "")) { d.after = d.after || {}; d.after[ym] = round2((d.after[ym] || 0) - t.amount); }
         d.payments[ym] = round2(d.payments[ym] - t.amount); d.monthly = d.payments[ym]; return;
       }
       const list = m[kind]; if (!list) return;
